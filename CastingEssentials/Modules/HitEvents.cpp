@@ -234,6 +234,23 @@ void HitEvents::FireGameEventOverride(CDamageAccountPanel* pThis, IGameEvent* ev
     auto is_player_healed = !crossbow_only && !is_player_hurt && stricmp(event->GetName(), "player_healed") == 0;
     auto is_crossbow = !is_player_healed && crossbow_only && stricmp(event->GetName(), "crossbow_heal") == 0;
 
+    // POV demos: the recorder is the local player, so the game's own damage numbers only need to ignore walls.
+    if (auto engineClient = Interfaces::GetEngineClient();
+        (is_player_hurt || is_player_healed) && engineClient->IsPlayingDemo() && !engineClient->IsHLTV())
+    {
+        auto recorder = Player::GetLocalPlayer();
+        if (recorder && event->GetInt(is_player_hurt ? "attacker" : "healer") == recorder->GetUserID())
+        {
+            m_FireGameEventHook.SetState(Hooking::HookAction::SUPERCEDE);
+
+            const bool ignoreLOS = !ce_hitevents_dmgnumbers_los.GetBool();
+            const auto tracelineOverridePusher = CreateVariablePusher(m_OverrideUTILTraceline, ignoreLOS);
+            const ScopedIgnoreWalls ignoreWalls(ignoreLOS);
+            m_FireGameEventHook.GetOriginal()(pThis, event);
+            return;
+        }
+    }
+
     if (is_player_hurt || is_player_healed || is_crossbow)
     {
         m_FireGameEventHook.SetState(Hooking::HookAction::SUPERCEDE);
