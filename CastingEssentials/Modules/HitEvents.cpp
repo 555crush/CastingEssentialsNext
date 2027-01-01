@@ -15,7 +15,10 @@
 #include <vgui_controls/EditablePanel.h>
 
 #include <sstream>
-#include <winlite.h>
+
+// Declared here because including the Windows headers defines macros (CreateEvent, IGNORE) that break this file.
+extern "C" __declspec(dllimport) int __stdcall VirtualProtect(void* address, size_t size, unsigned long newProtect,
+                                                              unsigned long* oldProtect);
 
 namespace
 {
@@ -40,8 +43,9 @@ namespace
 
         static void Write(void** slot, void* value)
         {
-            DWORD oldProtect;
-            if (VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &oldProtect))
+            constexpr unsigned long READ_WRITE = 0x04; // PAGE_READWRITE
+            unsigned long oldProtect;
+            if (VirtualProtect(slot, sizeof(void*), READ_WRITE, &oldProtect))
             {
                 *slot = value;
                 VirtualProtect(slot, sizeof(void*), oldProtect, &oldProtect);
