@@ -8,11 +8,69 @@
 #include <client/c_baseentity.h>
 #include <client/c_baseplayer.h>
 #include <client/cdll_client_int.h>
+#include <engine/IEngineTrace.h>
+#include <gametrace.h>
 #include <igameevents.h>
 #include <toolframework/ienginetool.h>
 #include <vgui_controls/EditablePanel.h>
 
 #include <sstream>
+#include <winlite.h>
+
+namespace
+{
+    // The game may inline UTIL_TraceLine, which skips a hook on that function. Every inlined copy still
+    // calls IEngineTrace::TraceRay, so temporarily replace that vtable entry instead.
+    class ScopedIgnoreWalls
+    {
+        using TraceRayFn = void (*)(IEngineTrace*, const Ray_t&, unsigned int, ITraceFilter*, CGameTrace*);
+        static constexpr int TRACERAY_INDEX = 4;
+        static inline TraceRayFn s_Original = nullptr;
+        static inline thread_local bool s_Active = false;
+
+        void** m_Slot = nullptr;
+
+        static void Detour(IEngineTrace* self, const Ray_t& ray, unsigned int mask, ITraceFilter* filter,
+                           CGameTrace* trace)
+        {
+            s_Original(self, ray, mask, filter, trace);
+            if (s_Active)
+                trace->fraction = 1.0f;
+        }
+
+        static void Write(void** slot, void* value)
+        {
+            DWORD oldProtect;
+            if (VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &oldProtect))
+            {
+                *slot = value;
+                VirtualProtect(slot, sizeof(void*), oldProtect, &oldProtect);
+            }
+        }
+
+    public:
+        explicit ScopedIgnoreWalls(bool enable)
+        {
+            auto trace = Interfaces::GetEngineTrace();
+            if (!enable || !trace)
+                return;
+
+            m_Slot = *reinterpret_cast<void***>(trace) + TRACERAY_INDEX;
+            s_Original = reinterpret_cast<TraceRayFn>(*m_Slot);
+            s_Active = true;
+            Write(m_Slot, reinterpret_cast<void*>(&Detour));
+        }
+
+        ~ScopedIgnoreWalls()
+        {
+            if (!m_Slot)
+                return;
+
+            Write(m_Slot, reinterpret_cast<void*>(s_Original));
+            s_Active = false;
+        }
+    };
+} // namespace
 
 MODULE_REGISTER(HitEvents);
 
@@ -222,7 +280,10 @@ void HitEvents::FireGameEventOverride(CDamageAccountPanel* pThis, IGameEvent* ev
 
         newEvent->SetInt(is_player_hurt ? "attacker" : "healer", localPlayer->GetUserID());
 
-        m_FireGameEventHook.GetOriginal()(pThis, newEvent.get());
+        {
+            const ScopedIgnoreWalls ignoreWalls(!ce_hitevents_dmgnumbers_los.GetBool());
+            m_FireGameEventHook.GetOriginal()(pThis, newEvent.get());
+        }
 
         if (is_player_hurt)
         {
