@@ -243,6 +243,9 @@ void HitEvents::FireGameEventOverride(CDamageAccountPanel* pThis, IGameEvent* ev
         {
             m_FireGameEventHook.SetState(Hooking::HookAction::SUPERCEDE);
 
+            // The game drops damage numbers once you're dead, so look alive while it handles the event (as for STV).
+            const auto lifeStatePusher =
+                CreateVariablePusher<char>(recorder->GetBasePlayer()->m_lifeState, LIFE_ALIVE);
             const bool ignoreLOS = !ce_hitevents_dmgnumbers_los.GetBool();
             const auto tracelineOverridePusher = CreateVariablePusher(m_OverrideUTILTraceline, ignoreLOS);
             const ScopedIgnoreWalls ignoreWalls(ignoreLOS);
